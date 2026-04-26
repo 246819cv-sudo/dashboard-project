@@ -1,0 +1,11 @@
+{
+  "name": "IT Realty Manager | نظام إدارة تقنية المعلومات",
+  "description": "نظام احترافي لإدارة قسم تقنية المعلومات، يشمل إدارة البلاغات، الأصول، المخزون، الموردين، والعملاء لشركات التطوير العقاري.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "إدارة المخزون (Inventory Management)",
+    "نظام البلاغات (Ticketing System)",
+    "إدارة الأصول (Asset Tracking)",
+    "إدارة الموردين والعملاء (Vendors & Clients)"
+  ]
+}

@@ -1,0 +1,150 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ─── GLOBAL SAFETY NET ───
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─── GLOBAL HELPERS ───
+    function isSignedIn() { return request.auth != null; }
+    function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
+    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    
+    // Role checks
+    function getUserData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+    function hasRole(role) {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isSignedIn() && exists(userPath) && get(userPath).data.role == role && get(userPath).data.get('status', 'active') == 'active';
+    }
+    function isAdmin() { 
+      return hasRole('admin') || (isSignedIn() && request.auth.token.email == 'aelshoubre@gmail.com'); 
+    }
+    function isTechnician() { return hasRole('technician') || isAdmin(); }
+    function isManager() { return hasRole('manager') || isAdmin(); }
+
+    // ─── VALIDATION HELPERS ───
+    
+    function isValidUser(data) {
+      return data.keys().hasAll(['fullName', 'email', 'role', 'createdAt']) 
+        && data.keys().size() >= 4
+        && data.fullName is string && data.fullName.size() <= 100
+        && data.email is string && data.email.size() <= 100
+        && data.role in ['admin', 'technician', 'manager', 'supervisor', 'assistant', 'client', 'employee']
+        && data.createdAt is string;
+    }
+
+    function isValidTicket(data) {
+      return data.keys().hasAll(['title', 'priority', 'status', 'requesterId', 'createdAt'])
+        && data.title is string && data.title.size() <= 200
+        && data.priority in ['low', 'medium', 'high', 'critical']
+        && data.status in ['open', 'in_progress', 'resolved', 'closed']
+        && isValidId(data.requesterId);
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll(['name', 'status'])
+        && data.name is string && data.name.size() <= 200
+        && data.status in ['available', 'deployed', 'repair', 'retired'];
+    }
+
+    // ─── COLLECTION RULES ───
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && (userId == request.auth.uid || isAdmin() || isManager() || hasRole('supervisor'));
+      allow list: if isSignedIn();
+      allow create: if isSignedIn(); 
+      allow update: if isSignedIn() && (
+        isAdmin() || 
+        (userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phoneNumber', 'isPreRegistered', 'uid']))
+      );
+    }
+
+    match /tickets/{ticketId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn();
+      allow update: if isSignedIn() && (
+        isAdmin() || 
+        isTechnician() ||
+        hasRole('supervisor') ||
+        (existing().requesterId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'rating']))
+      ) && existing().status != 'closed';
+    }
+
+    match /branches/{branchId} {
+      allow read: if isSignedIn();
+      allow write: if (isAdmin() || isManager());
+    }
+
+    match /purchase_orders/{orderId} {
+      allow read: if isSignedIn();
+      allow write: if (isAdmin() || isManager() || hasRole('supervisor'));
+    }
+
+    match /disbursements/{permitId} {
+      allow read: if isSignedIn();
+      allow write: if (isAdmin() || isManager() || hasRole('supervisor'));
+    }
+
+    match /assets/{assetId} {
+      allow read: if isSignedIn();
+      allow write: if (isAdmin() || isTechnician() || isManager()) && isValidId(assetId);
+    }
+
+    match /inventory/{itemId} {
+      allow read: if isSignedIn();
+      allow write: if (isAdmin() || isManager() || isTechnician()) && isValidId(itemId);
+    }
+
+    match /movements/{movementId} {
+      allow read: if isSignedIn();
+      allow write: if (isAdmin() || isManager() || isTechnician()) && isValidId(movementId);
+    }
+
+    match /stock_movements/{movementId} {
+      allow read: if isSignedIn();
+      allow create: if (isAdmin() || isManager() || isTechnician()) && isValidId(movementId);
+    }
+
+    match /warehouses/{warehouseId}/stock/{stockId} {
+      allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(stockId);
+      allow list: if isSignedIn() && isValidId(warehouseId);
+      allow write: if (isAdmin() || isManager()) && isValidId(warehouseId) && isValidId(stockId);
+    }
+
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId);
+      allow list: if isSignedIn();
+      allow write: if (isAdmin() || isManager()) && isValidId(clientId);
+    }
+
+    match /vendors/{vendorId} {
+      allow get: if isSignedIn() && isValidId(vendorId);
+      allow list: if isSignedIn();
+      allow write: if (isAdmin() || isManager()) && isValidId(vendorId);
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId);
+      allow list: if isSignedIn();
+      allow write: if (isAdmin() || isManager()) && isValidId(invoiceId);
+    }
+
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId);
+      allow list: if isSignedIn();
+      allow write: if isAdmin() && isValidId(projectId);
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(notifId) && resource.data.userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+    }
+  }
+}
